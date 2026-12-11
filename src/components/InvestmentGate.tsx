@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AppState, Text, TextInput, View } from "react-native";
+import { AppState, Platform, Text, TextInput, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getRandomBytesAsync } from "expo-crypto";
 import { Button, Icon, Panel, useUI } from "./ui";
@@ -36,6 +36,8 @@ export function InvestmentGate({
   onClose?: () => void;
 }) {
   const { colors, styles } = useUI();
+  const deviceUnlock =
+    Platform.OS === "web" ? "desbloqueio do dispositivo" : "biometria";
   const [accepted, setAccepted] = useState(""),
     [changing, setChanging] = useState(false),
     [pin, setPin] = useState(""),
@@ -148,7 +150,7 @@ export function InvestmentGate({
         if (!(await authenticateBiometrics(userId ?? "local", access.hash))) {
           if (stamp === generation.current) setBioEnabled(false);
           throw new Error(
-            "Biometria não concluída. Use seu PIN para continuar.",
+            `Falha no acesso por ${deviceUnlock}. Use seu PIN para continuar.`,
           );
         }
         if (stamp === generation.current) {
@@ -158,7 +160,7 @@ export function InvestmentGate({
       }
     } catch {
       setError(
-        "Não foi possível concluir a biometria. Use seu PIN para continuar.",
+        `Falha no acesso por ${deviceUnlock}. Use seu PIN para continuar.`,
       );
     } finally {
       biometricPrompt.current = false;
@@ -251,8 +253,8 @@ export function InvestmentGate({
             <Button
               title={
                 bioEnabled
-                  ? "Desativar biometria neste aparelho"
-                  : "Ativar biometria neste aparelho"
+                  ? `Desativar ${deviceUnlock} neste aparelho`
+                  : `Ativar ${deviceUnlock} neste aparelho`
               }
               icon="finger-print-outline"
               secondary
@@ -271,9 +273,9 @@ export function InvestmentGate({
         )}
         {!onUnlocked && !bioAvailable && (
           <Text style={[styles.muted, { marginBottom: 18 }]}>
-            Para usar biometria, cadastre uma impressão digital ou
-            reconhecimento facial seguro nas configurações do aparelho. O PIN
-            continua disponível.
+            {Platform.OS === "web"
+              ? "O desbloqueio do dispositivo requer um navegador compatível. Use o PIN para acessar."
+              : "Para usar biometria, cadastre uma impressão digital ou reconhecimento facial seguro nas configurações do aparelho. O PIN continua disponível."}
           </Text>
         )}
         {children}
@@ -368,7 +370,11 @@ export function InvestmentGate({
       {!setup && bioEnabled && (
         <View style={{ marginTop: 12 }}>
           <Button
-            title="Desbloquear com biometria"
+            title={
+              Platform.OS === "web"
+                ? "Usar desbloqueio do dispositivo"
+                : "Desbloquear com biometria"
+            }
             icon="finger-print-outline"
             secondary
             loading={busy}

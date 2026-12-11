@@ -4,5 +4,6 @@
     "strict": true,
     "allowImportingTsExtensions": true,
     "types": ["node", "react"]
-  }
+  },
+  "exclude": ["node_modules", "dist", "dist-native", ".vercel"]
 }

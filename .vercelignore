@@ -1,0 +1,16 @@
+.env*
+.git
+.agents
+.aws
+.codex
+.build-tools
+artifacts
+android
+dist
+dist-native
+node_modules
+google-services.json
+**/*.jks
+**/*.keystore
+**/*-debug.log
+**/*-debug.*.log

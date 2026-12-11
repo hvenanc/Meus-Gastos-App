@@ -21,6 +21,9 @@ import {
   uid,
   today,
   inputMoney,
+  money,
+  invoiceMonth,
+  accountBalance,
   parseMoney,
   makeInstallments,
   makeRecurringExpenses,
@@ -33,6 +36,7 @@ import { DateField } from "./DateField";
 import { MoneyField } from "./MoneyField";
 import { maskMoney } from "../lib/moneyMask";
 import { BankPicker } from "./BankPicker";
+import { FinancialSourcePicker } from "./FinancialSourcePicker";
 import { Button, Choice, Field, Icon, useUI } from "./ui";
 const CATEGORY_ICONS = [
   ["pricetag-outline", "Outros"],
@@ -115,9 +119,14 @@ export function Editor({
       "",
   );
   const [card, setCard] = useState(item?.cardId ?? "");
+  const [paymentMethod, setPaymentMethod] = useState<"account" | "card">(
+    item?.cardId ? "card" : "account",
+  );
   const [category, setCategory] = useState(
     item?.categoryId ??
-      data.categories.find((c) => c.type === type)?.id ??
+      (type === "expense"
+        ? ""
+        : data.categories.find((c) => c.type === type)?.id) ??
       "food",
   );
   const [date, setDate] = useState(
@@ -127,7 +136,10 @@ export function Editor({
   const [closing, setClosing] = useState(String(item?.closingDay ?? 20));
   const [due, setDue] = useState(String(item?.dueDay ?? 27));
   const [count, setCount] = useState("1");
-  const [recurring, setRecurring] = useState(false);
+  const [expenseMode, setExpenseMode] = useState<
+    "once" | "installments" | "monthly"
+  >("once");
+  const recurring = expenseMode === "monthly";
   const [repeats, setRepeats] = useState("12");
   const [categoryIcon, setCategoryIcon] = useState(
     item?.icon ?? "pricetag-outline",
@@ -150,6 +162,7 @@ export function Editor({
       : [...list, value];
   }
   async function submit() {
+    if (busy) return;
     setError("");
     setBusy(true);
     try {
@@ -210,6 +223,16 @@ export function Editor({
           !data.categories.some((c) => c.id === category && c.type === type)
         )
           throw new Error("Selecione uma categoria válida.");
+        if (type === "expense" && paymentMethod === "card" && !card)
+          throw new Error("Selecione um cartão de crédito para continuar.");
+        if (
+          type === "expense" &&
+          card &&
+          !data.cards.some((c) => c.id === card)
+        )
+          throw new Error("Selecione um cartão válido.");
+        if (!data.accounts.some((a) => a.id === account))
+          throw new Error("Selecione uma conta válida.");
         const isoDate = parseBrazilianDate(date);
         if (type === "transfer" && (!destination || destination === account))
           throw new Error("Escolha duas contas diferentes.");
@@ -222,7 +245,7 @@ export function Editor({
           date: isoDate,
           categoryId: category,
           accountId: account,
-          paid,
+          paid: type === "expense" && card ? false : paid,
           note: note.trim(),
           ...(type === "transfer" ? { destinationId: destination } : {}),
           ...(type === "expense" && card
@@ -253,19 +276,20 @@ export function Editor({
           ];
         } else if (t.cardId) {
           if (
-            !/^\d+$/.test(count) ||
-            Number(count) < 1 ||
-            Number(count) > 48 ||
-            Number(count) > value
+            !/^\d+$/.test(installmentCount) ||
+            Number(installmentCount) <
+              (expenseMode === "installments" ? 2 : 1) ||
+            Number(installmentCount) > 48 ||
+            Number(installmentCount) > value
           )
             throw new Error(
-              "Use de 1 a 48 parcelas, com pelo menos R$ 0,01 por parcela.",
+              "Informe de 2 a 48 parcelas, com pelo menos R$ 0,01 por parcela.",
             );
           next.transactions = [
             ...data.transactions,
             ...makeInstallments(
               t,
-              Number(count),
+              Number(installmentCount),
               data.cards.find((c) => c.id === t.cardId)!,
             ),
           ];
@@ -328,15 +352,53 @@ export function Editor({
       </View>
     </View>
   );
-  const accountChoices = (value: string, set: (v: string) => void) =>
-    data.accounts.map((a) => (
-      <Choice
-        key={a.id}
-        title={a.name}
-        active={value === a.id}
-        onPress={() => set(a.id)}
-      />
-    ));
+  const accountPicker = (
+    label: string,
+    value: string,
+    set: (v: string) => void,
+    exclude?: string,
+  ) => (
+    <FinancialSourcePicker
+      label={label}
+      options={data.accounts
+        .filter((a) => a.id !== exclude)
+        .map((a) => ({
+          ...a,
+          detail: `Saldo atual: ${money(accountBalance(data, a.id))}`,
+        }))}
+      value={value}
+      onChange={set}
+      emptyMessage={
+        exclude
+          ? "Cadastre outra conta para fazer a transferência."
+          : "Cadastre uma conta na tela Início para continuar."
+      }
+    />
+  );
+  const installmentCount = expenseMode === "installments" ? count : "1";
+  const selectedCard = data.cards.find((c) => c.id === card);
+  const selectedAccount = data.accounts.find(
+    (a) => a.id === (selectedCard?.accountId ?? account),
+  );
+  const selectedCategory = data.categories.find((c) => c.id === category);
+  let expenseValue = 0;
+  let amountError = "";
+  try {
+    expenseValue = parseMoney(amount || "0,00");
+  } catch (e) {
+    amountError = e instanceof Error ? e.message : "Valor inválido.";
+  }
+  let firstInvoice = "";
+  if (selectedCard) {
+    try {
+      const month =
+        item?.invoiceMonth ??
+        invoiceMonth(parseBrazilianDate(date), selectedCard);
+      firstInvoice = `${month.slice(5, 7)}/${month.slice(0, 4)}`;
+    } catch {
+      /* A data será validada ao salvar. */
+    }
+  }
   const bankPicker = <BankPicker value={bank} onChange={setBank} />;
 
   return (
@@ -384,6 +446,15 @@ export function Editor({
               paddingBottom: 50,
             }}
           >
+            {type === "expense" && (
+              <View style={{ marginBottom: 24, gap: 6 }}>
+                <Text style={styles.title}>O que você gastou?</Text>
+                <Text style={styles.muted}>
+                  Informe a despesa, escolha como pagar e confira o resumo antes
+                  de salvar.
+                </Text>
+              </View>
+            )}
             {!["budget", "refund"].includes(type) && (
               <Field
                 label={
@@ -413,7 +484,13 @@ export function Editor({
                         ? "Valor da meta (R$)"
                         : type === "budget"
                           ? "Limite mensal (R$)"
-                          : "Valor (R$)"
+                          : type === "expense"
+                            ? recurring
+                              ? "Valor de cada mês (R$)"
+                              : item?.installment
+                                ? "Valor desta parcela (R$)"
+                                : "Valor total da despesa (R$)"
+                            : "Valor (R$)"
                 }
                 value={amount}
                 onChange={setAmount}
@@ -444,9 +521,10 @@ export function Editor({
                   Compras no dia do fechamento entram na próxima fatura. O
                   limite disponível considera todas as parcelas em aberto.
                 </Text>
-                {choices(
-                  "Conta de pagamento",
-                  accountChoices(account, setAccount),
+                {accountPicker(
+                  "Conta para pagar a fatura",
+                  account,
+                  setAccount,
                 )}
               </>
             )}
@@ -467,45 +545,83 @@ export function Editor({
             {["income", "expense", "transfer"].includes(type) && (
               <>
                 <DateField
-                  label="Data (DD/MM/AAAA)"
+                  label={
+                    type === "expense"
+                      ? paymentMethod === "card"
+                        ? "Data da compra"
+                        : "Data do pagamento ou vencimento"
+                      : "Data (DD/MM/AAAA)"
+                  }
                   value={date}
                   onChange={setDate}
                 />
-                {type === "expense" &&
-                  !item &&
-                  choices(
-                    "Forma de pagamento",
-                    <>
-                      <Choice
-                        title="Conta / dinheiro"
-                        active={!card}
-                        onPress={() => setCard("")}
-                        icon="wallet-outline"
-                      />
-                      {data.cards.map((c) => (
+                {type === "expense" && !item && (
+                  <>
+                    {choices(
+                      "Forma de pagamento",
+                      <>
                         <Choice
-                          key={c.id}
-                          title={c.name}
-                          active={card === c.id}
-                          onPress={() => setCard(c.id)}
-                          icon="card-outline"
+                          title="Débito, Pix ou dinheiro"
+                          icon="wallet-outline"
+                          active={paymentMethod === "account"}
+                          onPress={() => {
+                            setPaymentMethod("account");
+                            setCard("");
+                            if (expenseMode === "installments")
+                              setExpenseMode("once");
+                          }}
                         />
-                      ))}
-                    </>,
-                  )}
+                        <Choice
+                          title="Cartão de crédito"
+                          icon="card-outline"
+                          active={paymentMethod === "card"}
+                          onPress={() => {
+                            setPaymentMethod("card");
+                          }}
+                        />
+                      </>,
+                    )}
+                    {paymentMethod === "card" && (
+                      <FinancialSourcePicker
+                        label="Em qual cartão foi a compra?"
+                        options={data.cards.map((c) => ({
+                          ...c,
+                          detail: `Fecha dia ${c.closingDay} · Vence dia ${c.dueDay} · Fatura paga por ${data.accounts.find((a) => a.id === c.accountId)?.name ?? "conta não encontrada"}`,
+                        }))}
+                        value={card}
+                        onChange={setCard}
+                        emptyMessage="Nenhum cartão cadastrado. Cadastre um cartão na tela Cartões ou escolha outra forma de pagamento."
+                      />
+                    )}
+                  </>
+                )}
                 {!card &&
-                  choices(
-                    type === "transfer" ? "Conta de origem" : "Conta",
-                    accountChoices(account, setAccount),
+                  !(type === "expense" && paymentMethod === "card") &&
+                  accountPicker(
+                    type === "transfer"
+                      ? "Conta de origem"
+                      : type === "expense"
+                        ? "De qual conta sai o dinheiro?"
+                        : "Conta",
+                    account,
+                    (id) => {
+                      setAccount(id);
+                      if (type === "transfer" && destination === id)
+                        setDestination(
+                          data.accounts.find((a) => a.id !== id)?.id ?? "",
+                        );
+                    },
                   )}
                 {type === "transfer" &&
-                  choices(
+                  accountPicker(
                     "Conta de destino",
-                    accountChoices(destination, setDestination),
+                    destination,
+                    setDestination,
+                    account,
                   )}
                 {type !== "transfer" &&
                   choices(
-                    "Categoria",
+                    category ? "Categoria" : "Categoria · selecione uma opção",
                     data.categories
                       .filter((c) => c.type === type)
                       .map((c) => (
@@ -521,19 +637,28 @@ export function Editor({
                   )}
                 {type === "expense" && !item && (
                   <View style={{ marginBottom: 20, gap: 12 }}>
-                    <Text style={styles.label}>Repetição</Text>
+                    <Text style={styles.label}>
+                      Como esta despesa será lançada?
+                    </Text>
                     <View
                       style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
                     >
                       <Choice
-                        title="Despesa avulsa"
-                        active={!recurring}
-                        onPress={() => setRecurring(false)}
+                        title="Uma vez"
+                        active={expenseMode === "once"}
+                        onPress={() => setExpenseMode("once")}
                       />
+                      {!!card && (
+                        <Choice
+                          title="Parcelada"
+                          active={expenseMode === "installments"}
+                          onPress={() => setExpenseMode("installments")}
+                        />
+                      )}
                       <Choice
-                        title="Fixa mensal"
+                        title="Repete todo mês"
                         active={recurring}
-                        onPress={() => setRecurring(true)}
+                        onPress={() => setExpenseMode("monthly")}
                       />
                     </View>
                     {recurring && (
@@ -560,15 +685,37 @@ export function Editor({
                     . A edição ou exclusão afeta apenas esta ocorrência.
                   </Text>
                 )}
-                {!!card && !item && !recurring && (
+                {!!card && !item && expenseMode === "installments" && (
                   <Field
-                    label="Quantidade de parcelas"
+                    label="Em quantas parcelas? (2 a 48)"
                     value={count}
                     onChange={setCount}
                     keyboard="number-pad"
                   />
                 )}
-                {!card && (
+                {type === "expense" &&
+                  paymentMethod === "account" &&
+                  choices(
+                    "Esta despesa já foi paga?",
+                    <>
+                      <Choice
+                        title="Sim, já paguei"
+                        active={paid}
+                        onPress={() => setPaid(true)}
+                      />
+                      <Choice
+                        title="Não, está pendente"
+                        active={!paid}
+                        onPress={() => setPaid(false)}
+                      />
+                      <Text style={styles.muted}>
+                        {paid
+                          ? "O valor será descontado da conta selecionada."
+                          : "O saldo da conta só muda quando você marcar como paga."}
+                      </Text>
+                    </>,
+                  )}
+                {!card && type !== "expense" && (
                   <View
                     style={[
                       styles.row,
@@ -680,6 +827,72 @@ export function Editor({
                   Cadastre uma conta na tela Início para continuar.
                 </Text>
               )}
+            {type === "expense" && (
+              <View style={[styles.panel, { marginBottom: 22, gap: 10 }]}>
+                <Text style={styles.title}>Confira antes de salvar</Text>
+                <Text
+                  style={{
+                    color: colors.text,
+                    fontSize: 22,
+                    fontWeight: "600",
+                  }}
+                >
+                  {amountError || money(expenseValue)}
+                  {recurring ? " por mês" : ""}
+                </Text>
+                <Text style={styles.muted}>
+                  {name.trim() || "Descrição não informada"} ·{" "}
+                  {selectedCategory?.name || "Selecione uma categoria"}
+                </Text>
+                <Text style={styles.muted}>
+                  {date} ·{" "}
+                  {paymentMethod === "card"
+                    ? selectedCard
+                      ? `Cartão ${selectedCard.name}`
+                      : "Selecione um cartão"
+                    : selectedAccount?.name || "Selecione uma conta"}
+                </Text>
+                {!!card && (
+                  <Text style={styles.muted}>
+                    Na fatura{firstInvoice ? ` de ${firstInvoice}` : ""}. O
+                    saldo da conta só muda no pagamento da fatura.
+                  </Text>
+                )}
+                {paymentMethod === "account" && (
+                  <Text style={styles.muted}>
+                    {paid
+                      ? `Paga: desconta ${money(expenseValue)} de ${selectedAccount?.name || "sua conta"}.`
+                      : "Pendente: não desconta do saldo agora."}
+                  </Text>
+                )}
+                {!item && expenseMode === "installments" && (
+                  <Text style={styles.muted}>
+                    {/^\d+$/.test(count) &&
+                    Number(count) >= 2 &&
+                    Number(count) <= 48 &&
+                    Number(count) <= expenseValue
+                      ? `${count} parcelas de aproximadamente ${money(Math.round(expenseValue / Number(count)))}. O valor total será dividido entre as parcelas.`
+                      : "Informe uma quantidade válida de parcelas."}
+                  </Text>
+                )}
+                {!item && recurring && (
+                  <Text style={styles.muted}>
+                    {/^\d+$/.test(repeats) &&
+                    Number(repeats) >= 1 &&
+                    Number(repeats) <= 120
+                      ? `${repeats} lançamentos mensais de ${money(expenseValue)}. Total: ${money(expenseValue * Number(repeats))}.`
+                      : "Informe de 1 a 120 ocorrências."}{" "}
+                    Inclui o primeiro mês.
+                  </Text>
+                )}
+                {!!item?.installment && (
+                  <Text style={styles.muted}>
+                    Parcela {item.installment}: o valor editado corresponde
+                    somente a esta parcela.
+                  </Text>
+                )}
+              </View>
+            )}
             {!!message && (
               <Text
                 accessibilityRole="alert"
@@ -702,7 +915,9 @@ export function Editor({
                   ? "Registrar estorno"
                   : item
                     ? "Salvar alterações"
-                    : "Salvar"
+                    : type === "expense"
+                      ? "Salvar despesa"
+                      : "Salvar"
               }
               onPress={submit}
               loading={busy}

@@ -46,9 +46,10 @@ export async function writeRecordStore(
         const old = new Map(
           await AsyncStorage.multiGet(chunk.map(([recordKey]) => recordKey)),
         );
-        await AsyncStorage.multiSet(
-          chunk.filter(([recordKey, value]) => old.get(recordKey) !== value),
+        const changed = chunk.filter(
+          ([recordKey, value]) => old.get(recordKey) !== value,
         );
+        if (changed.length) await AsyncStorage.multiSet(changed);
       }
       const manifestKey = `${key}/manifest`;
       const previous = await AsyncStorage.getItem(manifestKey);

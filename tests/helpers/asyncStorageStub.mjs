@@ -7,6 +7,10 @@ export default {
     return keys.map((key) => [key, persisted.get(key) ?? null]);
   },
   async multiSet(entries) {
+    if (!Array.isArray(entries) || entries.length === 0)
+      throw new Error(
+        "[AsyncStorage] Expected array of key-value pairs as first argument to multiSet",
+      );
     for (const [key, value] of entries) persisted.set(key, value);
   },
   async multiRemove(keys) {

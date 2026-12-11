@@ -1,0 +1,26 @@
+node_modules/
+.expo/
+dist/
+web-build/
+*.tsbuildinfo
+.env*
+!.env.example
+dist-native/
+
+# Firebase local config and Android build artifacts
+google-services.json
+android/.gradle/
+android/**/build/
+android/local.properties
+.build-tools/
+artifacts/
+*.jks
+*.keystore
+android/app/google-services.json
+
+# Firebase emulator logs
+*-debug.log
+*-debug.*.log
+.firebase/
+.vercel/
+.vercel

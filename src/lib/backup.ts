@@ -35,12 +35,20 @@ export async function importBackup(): Promise<Data | null> {
   });
   if (result.canceled) return null;
   const asset = result.assets[0];
-  if (asset.size && asset.size > 10_000_000)
-    throw new Error("O backup deve ter até 10 MB.");
-  const text =
-    Platform.OS === "web"
-      ? await (asset.file as globalThis.File).text()
-      : await new File(asset.uri).text();
+  let text: string;
+  try {
+    if (asset.size && asset.size > 10_000_000)
+      throw new Error("O backup deve ter até 10 MB.");
+    if (Platform.OS === "web") {
+      if (!asset.file) throw new Error("Não foi possível abrir o arquivo.");
+      text = await asset.file.text();
+    } else {
+      text = await new File(asset.uri).text();
+    }
+  } finally {
+    if (Platform.OS === "web" && asset.uri.startsWith("blob:"))
+      URL.revokeObjectURL(asset.uri);
+  }
   const parsed: unknown = JSON.parse(text);
   if (!validateData(parsed))
     throw new Error("Backup inválido ou incompatível com esta versão.");

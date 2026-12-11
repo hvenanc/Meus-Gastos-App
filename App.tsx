@@ -141,7 +141,9 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
   const [filter, setFilter] = useState("all"),
     [search, setSearch] = useState(""),
     [accountFilter, setAccountFilter] = useState(""),
-    [selectedCard, setSelectedCard] = useState("");
+    [categoryFilter, setCategoryFilter] = useState(""),
+    [cardDetail, setCardDetail] = useState("");
+  const [cardDetailOrigin, setCardDetailOrigin] = useState<Tab>("home");
   const [deletionPurchase, setDeletionPurchase] = useState("");
   const [anticipationCard, setAnticipationCard] = useState("");
   const [protectedAction, setProtectedAction] = useState<
@@ -167,7 +169,7 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
     error: "Salvo localmente · Verifique a sincronização",
     conflict: "Conflito de sincronização",
   }[syncStatus];
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const wide = width >= 950;
   useEffect(() => {
     let active = true;
@@ -523,9 +525,160 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
       </Pressable>
     );
   }
-  function cardPanel(c: Card, compact = false) {
+  function showCardPurchases(cardId: string) {
+    setCardDetailOrigin(tab);
+    setCardDetail(cardId);
+    setTab("cards");
+  }
+  function cardPurchases() {
+    const card = data.cards.find((c) => c.id === cardDetail);
+    const items = data.transactions
+      .filter((t) => t.cardId === cardDetail && t.invoiceMonth === month)
+      .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+    return (
+      <>
+        <Button
+          title="Voltar"
+          secondary
+          icon="arrow-back"
+          onPress={() => {
+            setCardDetail("");
+            setTab(cardDetailOrigin);
+          }}
+        />
+        {card ? (
+          <>
+            <Panel style={{ marginTop: 20, marginBottom: 20 }}>
+              <View style={styles.row}>
+                <BankIcon bank={card.bank} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.title}>{card.name}</Text>
+                  <Text style={styles.muted}>
+                    Fatura de {monthLabel(month)}
+                  </Text>
+                </View>
+              </View>
+              <Text style={[styles.amount, { marginTop: 18 }]}>
+                {display(
+                  items.reduce((sum, t) => sum + transactionAmount(t), 0),
+                )}
+              </Text>
+              <Text style={[styles.muted, { marginTop: 8 }]}>
+                {items.length} lançamento{items.length === 1 ? "" : "s"} ·
+                Inclui compras pagas, pendentes, parcelas e estornos desta
+                fatura.
+              </Text>
+            </Panel>
+            <Panel style={{ marginBottom: 20 }}>
+              <Text style={styles.title}>Pagamento da fatura</Text>
+              <Text style={[styles.muted, { marginTop: 8 }]}>
+                Conta de pagamento:{" "}
+                {data.accounts.find((a) => a.id === card.accountId)?.name ??
+                  "Conta não encontrada"}
+              </Text>
+              {invoiceActions(card)}
+            </Panel>
+            {items.length ? (
+              <Panel>{items.map(transactionRow)}</Panel>
+            ) : (
+              <Panel>
+                <Empty
+                  icon="card-outline"
+                  title="Nenhuma compra neste mês"
+                  description="Este cartão não tem lançamentos na fatura do mês selecionado. Use as setas acima para consultar outro mês."
+                />
+              </Panel>
+            )}
+          </>
+        ) : (
+          <Panel style={{ marginTop: 20 }}>
+            <Text style={styles.muted}>
+              Este cartão não está mais disponível.
+            </Text>
+          </Panel>
+        )}
+      </>
+    );
+  }
+  function invoiceActions(c: Card) {
     const bill = invoice(data, c.id, month);
     const openBill = invoiceIsOpen(c, month);
+    return (
+      <>
+        <View
+          style={[
+            styles.row,
+            { justifyContent: "space-between", marginTop: 16 },
+          ]}
+        >
+          <Text style={styles.muted}>Fecha dia {c.closingDay}</Text>
+          <Text style={styles.muted}>Vence dia {c.dueDay}</Text>
+        </View>
+        <View style={styles.divider} />
+        <View
+          style={[
+            styles.row,
+            { justifyContent: "space-between", marginBottom: 15 },
+          ]}
+        >
+          <Text style={styles.muted}>Em aberto nesta fatura</Text>
+          <Text
+            style={{
+              color: bill.pending ? colors.red : colors.green,
+              fontWeight: "600",
+            }}
+          >
+            {display(bill.pending)}
+          </Text>
+        </View>
+        {bill.credit > 0 && (
+          <Text style={[styles.muted, { marginBottom: 14 }]}>
+            Créditos e descontos: {display(bill.credit)}. Será abatido de novas
+            compras nesta fatura.
+          </Text>
+        )}
+        <Button
+          title={
+            bill.pending
+              ? openBill
+                ? "Antecipar fatura aberta"
+                : "Pagar fatura"
+              : bill.credit
+                ? "Crédito disponível nesta fatura"
+                : "Fatura sem saldo a pagar"
+          }
+          disabled={!bill.pending || busy}
+          icon="checkmark-circle-outline"
+          onPress={() =>
+            setConfirmation({
+              title: openBill ? "Antecipar fatura aberta?" : "Pagar fatura?",
+              body: `Debitar ${money(bill.pending)} da conta ${data.accounts.find((a) => a.id === c.accountId)?.name}. Os lançamentos atuais desta fatura serão quitados. Novas compras continuarão entrando no ciclo aberto. Este registro não realiza um pagamento no banco.`,
+              action: "Confirmar pagamento",
+              run: async () => {
+                if (await commit(payInvoice(data, c.id, month)))
+                  setConfirmation(null);
+              },
+            })
+          }
+        />
+        <View style={{ marginTop: 12 }}>
+          <Button
+            secondary
+            title="Antecipar parcelas"
+            icon="play-forward-outline"
+            disabled={
+              busy ||
+              !availableInstallments(data, c.id, invoiceMonth(today(), c))
+                .length
+            }
+            onPress={() => setAnticipationCard(c.id)}
+          />
+        </View>
+      </>
+    );
+  }
+  function cardPanel(c: Card, compact = false) {
+    const bill = invoice(data, c.id, month);
     const used = data.transactions
       .filter((t) => t.cardId === c.id && !t.paid)
       .reduce((n, t) => n + transactionAmount(t), 0);
@@ -538,11 +691,18 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
         }}
       >
         <View style={[styles.row, { justifyContent: "space-between" }]}>
-          <BankIcon bank={c.bank} size={36} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>{c.name}</Text>
-            <Text style={styles.muted}>{getBank(c.bank).name} · crédito</Text>
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Ver compras de ${c.name} em ${monthLabel(month)}`}
+            onPress={() => showCardPurchases(c.id)}
+            style={[styles.row, { flex: 1, minWidth: 0 }]}
+          >
+            <BankIcon bank={c.bank} size={36} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title}>{c.name}</Text>
+              <Text style={styles.muted}>{getBank(c.bank).name} · crédito</Text>
+            </View>
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Editar cartão ${c.name}`}
@@ -552,142 +712,82 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
             <Icon name="ellipsis-horizontal" />
           </Pressable>
         </View>
-        <View style={{ marginTop: 24, marginBottom: 18 }}>
-          <Text style={styles.muted}>
-            Fatura de {monthLabel(month).split(" de ")[0]}
-          </Text>
-          <Text
-            style={{
-              color: colors.text,
-              fontSize: 27,
-              fontWeight: "600",
-              marginTop: 5,
-            }}
-          >
-            {display(bill.total)}
-          </Text>
-        </View>
-        <Progress value={c.limit ? used / c.limit : 0} />
-        <View
-          style={[
-            styles.row,
-            { justifyContent: "space-between", marginTop: 10 },
-          ]}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Detalhar compras de ${c.name} em ${monthLabel(month)}`}
+          onPress={() => showCardPurchases(c.id)}
         >
-          <Text style={styles.muted}>Disponível</Text>
-          <Text
-            style={{ color: colors.green, fontWeight: "600", fontSize: 12 }}
-          >
-            {c.limit
-              ? display(Math.max(0, c.limit - used))
-              : "Sem limite definido"}
-          </Text>
-        </View>
-        {!compact && (
-          <>
-            <View
-              style={[
-                styles.row,
-                { justifyContent: "space-between", marginTop: 16 },
-              ]}
+          <View style={{ marginTop: 24, marginBottom: 18 }}>
+            <Text style={styles.muted}>Fatura de {monthLabel(month)}</Text>
+            <Text
+              style={{
+                color: colors.text,
+                fontSize: 27,
+                fontWeight: "600",
+                marginTop: 5,
+              }}
             >
-              <Text style={styles.muted}>Fecha dia {c.closingDay}</Text>
-              <Text style={styles.muted}>Vence dia {c.dueDay}</Text>
-            </View>
-            <View style={styles.divider} />
-            <View
-              style={[
-                styles.row,
-                { justifyContent: "space-between", marginBottom: 15 },
-              ]}
-            >
-              <Text style={styles.muted}>Em aberto nesta fatura</Text>
+              {display(bill.total)}
+            </Text>
+            <View style={[styles.row, { flexWrap: "wrap", marginTop: 10 }]}>
+              <Text
+                style={{ color: colors.green, fontWeight: "600", fontSize: 12 }}
+              >
+                {invoiceIsOpen(c, month) ? "Aberta" : "Fechada"}
+              </Text>
               <Text
                 style={{
-                  color: bill.pending ? colors.red : colors.green,
-                  fontWeight: "600",
+                  color: bill.pending > 0 ? colors.red : colors.green,
+                  fontSize: 12,
                 }}
               >
-                {display(bill.pending)}
+                {bill.pending > 0
+                  ? `A pagar: ${display(bill.pending)}`
+                  : bill.credit > 0
+                    ? "Com crédito"
+                    : bill.items.some((item) => item.paid && !item.refundOf)
+                      ? "Paga"
+                      : "Sem valor a pagar"}
               </Text>
             </View>
-            {bill.credit > 0 && (
-              <Text style={[styles.muted, { marginBottom: 14 }]}>
-                Créditos e descontos: {display(bill.credit)}. Será abatido de
-                novas compras nesta fatura.
-              </Text>
-            )}
-            <Button
-              title={
-                bill.pending
-                  ? openBill
-                    ? "Antecipar fatura aberta"
-                    : "Pagar fatura"
-                  : bill.credit
-                    ? "Crédito disponível nesta fatura"
-                    : "Fatura sem saldo a pagar"
-              }
-              disabled={!bill.pending || busy}
-              icon="checkmark-circle-outline"
-              onPress={() =>
-                setConfirmation({
-                  title: openBill
-                    ? "Antecipar fatura aberta?"
-                    : "Pagar fatura?",
-                  body: `Debitar ${money(bill.pending)} da conta ${data.accounts.find((a) => a.id === c.accountId)?.name}. Os lançamentos atuais desta fatura serão quitados. Novas compras continuarão entrando no ciclo aberto. Este registro não realiza um pagamento no banco.`,
-                  action: "Confirmar pagamento",
-                  run: async () => {
-                    if (await commit(payInvoice(data, c.id, month)))
-                      setConfirmation(null);
-                  },
-                })
-              }
-            />
-            <View style={{ marginTop: 12 }}>
-              <Button
-                secondary
-                title="Antecipar parcelas"
-                icon="play-forward-outline"
-                disabled={
-                  busy ||
-                  !availableInstallments(data, c.id, invoiceMonth(today(), c))
-                    .length
-                }
-                onPress={() => setAnticipationCard(c.id)}
-              />
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setSelectedCard(selectedCard === c.id ? "" : c.id)}
-              style={{ paddingTop: 18, alignItems: "center" }}
+          </View>
+          <Progress value={c.limit ? used / c.limit : 0} />
+          <View
+            style={[
+              styles.row,
+              { justifyContent: "space-between", marginTop: 10 },
+            ]}
+          >
+            <Text style={styles.muted}>Disponível</Text>
+            <Text
+              style={{ color: colors.green, fontWeight: "600", fontSize: 12 }}
             >
-              <Text style={{ color: colors.muted, fontSize: 12 }}>
-                {selectedCard === c.id
-                  ? "Ocultar compras"
-                  : "Ver compras da fatura"}{" "}
-                ↓
-              </Text>
-            </Pressable>
-            {selectedCard === c.id &&
-              (bill.items.length ? (
-                <View style={s.cardTransactions}>
-                  {bill.items.map(transactionRow)}
-                </View>
-              ) : (
-                <Text
-                  style={[styles.muted, { textAlign: "center", padding: 20 }]}
-                >
-                  Nenhuma compra nesta fatura.
-                </Text>
-              ))}
-          </>
-        )}
+              {c.limit
+                ? display(Math.max(0, c.limit - used))
+                : "Sem limite definido"}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.row,
+              { justifyContent: "space-between", marginTop: 18 },
+            ]}
+          >
+            <Text
+              style={{ color: colors.green, fontSize: 12, fontWeight: "600" }}
+            >
+              Ver compras do mês
+            </Text>
+            <Icon name="chevron-forward" size={16} color={colors.green} />
+          </View>
+        </Pressable>
+        {!compact && invoiceActions(c)}
       </Panel>
     );
   }
   function goalPanel() {
     return (
-      <>
+      <View style={{ flexShrink: 0, marginBottom: 8 }}>
         <Section
           title="Suas metas"
           action="Criar meta"
@@ -703,9 +803,9 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
                 style={{ gap: 12, paddingVertical: 10 }}
               >
                 <View style={[styles.row, { justifyContent: "space-between" }]}>
-                  <View style={styles.row}>
+                  <View style={[styles.row, { flex: 1, minWidth: 0 }]}>
                     <Icon name="flag-outline" color={colors.green} />
-                    <Text style={styles.title}>{g.name}</Text>
+                    <Text style={[styles.title, { flex: 1 }]}>{g.name}</Text>
                   </View>
                   <Text
                     style={{
@@ -733,7 +833,7 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
             />
           )}
         </Panel>
-      </>
+      </View>
     );
   }
   function budgetPanel() {
@@ -914,7 +1014,7 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
           ))}
         </View>
         <View style={wide ? { flexDirection: "row", gap: 24 } : undefined}>
-          <View style={{ flex: 1 }}>
+          <View style={wide ? { flex: 1, minWidth: 0 } : { flexShrink: 0 }}>
             <Section
               title="Minhas contas"
               action="Adicionar"
@@ -953,16 +1053,65 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
             </Panel>
             {goalPanel()}
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={wide ? { flex: 1, minWidth: 0 } : { flexShrink: 0 }}>
             <Section
               title="Meus cartões"
               action={data.cards.length ? "Ver todos" : "Adicionar"}
-              onPress={() =>
-                data.cards.length ? setTab("cards") : open("card")
-              }
+              onPress={() => {
+                if (data.cards.length) {
+                  setCardDetail("");
+                  setTab("cards");
+                } else open("card");
+              }}
             />
             {data.cards.length ? (
-              data.cards.slice(0, 2).map((c) => cardPanel(c, true))
+              <View>
+                <View
+                  style={[
+                    styles.row,
+                    { justifyContent: "space-between", marginBottom: 14 },
+                  ]}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Fatura anterior"
+                    hitSlop={12}
+                    onPress={() =>
+                      setMonth(addMonths(`${month}-01`, -1).slice(0, 7))
+                    }
+                  >
+                    <Icon name="chevron-back" size={22} />
+                  </Pressable>
+                  <Text style={styles.muted}>{monthLabel(month)}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Próxima fatura"
+                    hitSlop={12}
+                    onPress={() =>
+                      setMonth(addMonths(`${month}-01`, 1).slice(0, 7))
+                    }
+                  >
+                    <Icon name="chevron-forward" size={22} />
+                  </Pressable>
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator
+                  nestedScrollEnabled
+                >
+                  {data.cards.map((c) => (
+                    <View
+                      key={c.id}
+                      style={{
+                        width: wide ? 340 : Math.min(width - 48, 380),
+                        marginRight: 12,
+                      }}
+                    >
+                      {cardPanel(c, true)}
+                    </View>
+                  ))}
+                </ScrollView>
+              </View>
             ) : (
               <Panel>
                 <Empty
@@ -1006,6 +1155,7 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
   function transactions() {
     const rows = monthTransactions.filter(
       (t) =>
+        (!categoryFilter || t.categoryId === categoryFilter) &&
         (filter === "all" ||
           (filter === "pending" ? !t.paid : t.type === filter)) &&
         (!accountFilter ||
@@ -1015,7 +1165,15 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
     );
     return (
       <>
-        <View style={[styles.row, { gap: 10, marginBottom: 22 }]}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "stretch",
+            gap: 10,
+            marginBottom: 22,
+          }}
+        >
           {[
             { label: "Receitas", value: summary.income, color: colors.green },
             { label: "Despesas", value: summary.expense, color: colors.red },
@@ -1025,14 +1183,33 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
               color: colors.text,
             },
           ].map((x) => (
-            <Panel key={x.label} style={{ flex: 1, padding: 12 }}>
-              <Text style={[styles.muted, { fontSize: 11 }]}>{x.label}</Text>
+            <Panel
+              key={x.label}
+              style={{
+                flexGrow: 1,
+                flexBasis: width < 480 || fontScale > 1.3 ? "100%" : 180,
+                minWidth: 0,
+                padding: 16,
+                flexDirection: width < 480 ? "row" : "column",
+                alignItems: width < 480 ? "center" : "stretch",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <Text style={[styles.muted, { fontSize: 12, flexShrink: 1 }]}>
+                {x.label}
+              </Text>
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                accessibilityLabel={`${x.label}: ${display(x.value)}`}
                 style={{
                   color: x.color,
-                  fontSize: wide ? 20 : 14,
+                  fontSize: wide ? 20 : 18,
                   fontWeight: "600",
-                  marginTop: 8,
+                  flexShrink: 1,
+                  textAlign: width < 480 ? "right" : "left",
                 }}
               >
                 {display(x.value)}
@@ -1040,6 +1217,21 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
             </Panel>
           ))}
         </View>
+        {!!categoryFilter && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Remover filtro de categoria"
+            onPress={() => setCategoryFilter("")}
+            style={[styles.row, { marginBottom: 16, gap: 8 }]}
+          >
+            <Icon name="pricetag-outline" color={colors.green} size={18} />
+            <Text style={{ color: colors.text, flex: 1 }}>
+              Categoria:{" "}
+              {data.categories.find((c) => c.id === categoryFilter)?.name}
+            </Text>
+            <Icon name="close-circle" size={20} />
+          </Pressable>
+        )}
         <View style={[styles.row, s.search]}>
           <Icon name="search-outline" size={19} />
           <TextInput
@@ -1253,7 +1445,19 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
                 </View>
               </View>
               {expenses.map((c) => (
-                <View key={c.id} style={{ gap: 10, paddingVertical: 12 }}>
+                <Pressable
+                  key={c.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ver compras da categoria ${c.name}`}
+                  onPress={() => {
+                    setCategoryFilter(c.id);
+                    setFilter("expense");
+                    setSearch("");
+                    setAccountFilter("");
+                    setTab("transactions");
+                  }}
+                  style={{ gap: 10, paddingVertical: 12 }}
+                >
                   <View
                     style={[styles.row, { justifyContent: "space-between" }]}
                   >
@@ -1278,7 +1482,7 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
                     </Text>
                   </View>
                   <Progress value={c.total / total} color={c.color} />
-                </View>
+                </Pressable>
               ))}
             </>
           ) : (
@@ -1697,7 +1901,9 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
           <Text style={s.pageTitle}>
             {tab === "home"
               ? `Olá, ${data.name}.`
-              : tabs.find((t) => t.id === tab)?.title}
+              : tab === "cards" && cardDetail
+                ? "Compras do cartão"
+                : tabs.find((t) => t.id === tab)?.title}
           </Text>
           <Text style={[styles.muted, { marginTop: 6 }]}>
             {tab === "home"
@@ -1818,6 +2024,8 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
         reports()
       ) : tab === "profile" ? (
         profile()
+      ) : tab === "cards" && cardDetail ? (
+        cardPurchases()
       ) : (
         <>
           <Button
@@ -1865,7 +2073,10 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
               <Pressable
                 key={t.id}
                 accessibilityRole="button"
-                onPress={() => setTab(t.id)}
+                onPress={() => {
+                  setCardDetail("");
+                  setTab(t.id);
+                }}
                 style={[
                   styles.row,
                   s.sidebarItem,
@@ -1924,7 +2135,15 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
               .filter((t) => t.id !== "cards")
               .slice(0, 2)
               .map((t) => (
-                <Nav key={t.id} t={t} active={tab === t.id} setTab={setTab} />
+                <Nav
+                  key={t.id}
+                  t={t}
+                  active={tab === t.id}
+                  setTab={(next) => {
+                    setCardDetail("");
+                    setTab(next);
+                  }}
+                />
               ))}
             <Pressable
               accessibilityRole="button"
@@ -1938,7 +2157,15 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
             {tabs
               .filter((t) => t.id === "reports" || t.id === "profile")
               .map((t) => (
-                <Nav key={t.id} t={t} active={tab === t.id} setTab={setTab} />
+                <Nav
+                  key={t.id}
+                  t={t}
+                  active={tab === t.id}
+                  setTab={(next) => {
+                    setCardDetail("");
+                    setTab(next);
+                  }}
+                />
               ))}
           </View>
         )}
@@ -2018,7 +2245,9 @@ function Main({ onLocalLogout }: { onLocalLogout: () => void }) {
             const saved = await commit(next);
             if (saved) {
               setMonth(destinationMonth);
-              setSelectedCard(anticipationCard);
+              setCardDetail(anticipationCard);
+              setCardDetailOrigin("cards");
+              setTab("cards");
             }
             return saved;
           }}

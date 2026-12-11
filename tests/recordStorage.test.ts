@@ -103,3 +103,22 @@ test("fila offline separa base e alterações; reset remove também registros e 
     !values.some(([, value]) => value.includes('"title":"Fone de ouvido"')),
   );
 });
+
+test("exclusão de transação do mês passado e gravação repetida não enviam lotes vazios", async () => {
+  persisted.clear();
+  const data = demoData();
+  // More than one batch leaves batches containing only unchanged records.
+  data.transactions = Array.from({ length: 220 }, (_, index) => ({
+    ...data.transactions[0],
+    id: `past-${index}`,
+    date: "2026-10-15",
+  }));
+  await writeRecordStore("deletion", { data });
+  await writeRecordStore("deletion", { data });
+  const changed = { ...data, transactions: data.transactions.slice(1) };
+  await writeRecordStore("deletion", { data: changed });
+  assert.deepEqual(
+    (await readRecordStore("deletion"))!.snapshots.data,
+    changed,
+  );
+});

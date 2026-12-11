@@ -19,6 +19,14 @@ npm test
 npm run build:web
 ```
 
+## Publicar a versão web na Vercel
+
+1. Importe este repositório como um projeto na Vercel ou vincule a pasta com `npx vercel link`. O `vercel.json` seleciona o build Expo e a saída estática `dist`.
+2. Cadastre as variáveis públicas do Firebase listadas em `.env.example` em **Settings → Environment Variables**, para **Production** e para os ambientes de prévia que usarão autenticação. O build da Vercel exige os quatro campos obrigatórios.
+3. Publique com `npx vercel deploy --prod` ou pela integração Git. Adicione o domínio final em **Firebase Authentication → Settings → Authorized domains**. Use o mesmo projeto Firebase do app instalado para acessar as mesmas finanças com o mesmo login.
+
+O site usa os cabeçalhos de segurança do `vercel.json` e o isolamento por UID das regras do Firestore. No navegador, o desbloqueio opcional dos investimentos usa WebAuthn sobre HTTPS. A verificação pode usar biometria ou o código de desbloqueio do dispositivo, conforme o sistema. Ative-a após entrar com o PIN de investimentos no navegador. O cadastro vale para o domínio e perfil do navegador usados na ativação. O PIN continua disponível.
+
 ## Configurar o Firebase
 
 O `.env` está configurado para `meusgastos-d224e`; `.env.example` documenta os campos. O `google-services.json` na raiz configura o Android. O SDK JavaScript de Authentication e Firestore usa o `.env` em Android, iOS e web.
